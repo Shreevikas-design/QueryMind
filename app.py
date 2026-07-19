@@ -1,317 +1,182 @@
-import os
+import json
+
 import streamlit as st
 
-from src.ingestion import load_documents
-from src.retrieval import create_vector_store, search_documents
-from src.generation import generate_answer
+from src import db
+from src.config import APP_NAME, ensure_data_dirs
+from src.generation import generate_answer_stream
+from src.retrieval import search_documents
+from src.theme import inject_theme, render_brand, render_page_header
 
-DOCUMENT_FOLDER = "data/documents"
+ensure_data_dirs()
+db.init_db()
 
-os.makedirs(DOCUMENT_FOLDER, exist_ok=True)
+inject_theme("Chat", page_icon="💬")
 
-st.set_page_config(
-    page_title="QueryMind",
-    page_icon="🧠",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+# ---------- Session bootstrapping ---------- #
 
-# ---------- CSS ---------- #
+if "conversation_id" not in st.session_state:
+    conversations = db.list_conversations()
+    st.session_state.conversation_id = conversations[0]["id"] if conversations else db.create_conversation()
 
-st.markdown(
-    """
-<style>
-
-.stApp {
-    background: linear-gradient(
-        135deg,
-        #020617 0%,
-        #0f172a 50%,
-        #111827 100%
-    );
-}
-
-/* Hide streamlit footer */
-
-footer {
-    visibility: hidden;
-}
-
-header {
-    visibility: hidden;
-}
-
-/* Main title */
-
-.main-title {
-    text-align: center;
-    font-size: 65px;
-    font-weight: 800;
-    color: white;
-    margin-bottom: 0px;
-}
-
-.subtitle {
-    text-align: center;
-    color: #94a3b8;
-    font-size: 22px;
-    margin-bottom: 35px;
-}
-
-/* Stats cards */
-
-.metric-card {
-    background: rgba(255,255,255,0.06);
-    border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 18px;
-    padding: 20px;
-    text-align: center;
-}
-
-/* AI response */
-
-.answer-card {
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 18px;
-    padding: 25px;
-    color: white;
-    line-height: 1.8;
-    font-size: 18px;
-}
-
-/* Search button */
-
-.stButton > button {
-    width: 100%;
-    height: 55px;
-    border-radius: 14px;
-    border: none;
-    font-size: 18px;
-    font-weight: bold;
-    background: linear-gradient(
-        90deg,
-        #2563eb,
-        #7c3aed
-    );
-    color: white;
-}
-
-</style>
-""",
-    unsafe_allow_html=True
-)
-
-# ---------- TITLE ---------- #
-
-st.markdown(
-    """
-<h1 class="main-title">
-🧠 QueryMind
-</h1>
-
-<p class="subtitle">
-Upload documents, build a knowledge base and chat with your data in real time.
-</p>
-""",
-    unsafe_allow_html=True
-)
-
-# ---------- SIDEBAR ---------- #
+# ---------- Sidebar: brand + conversation history ---------- #
 
 with st.sidebar:
+    render_brand()
 
-    st.title("📂 Knowledge Base")
+    if st.button("＋ New chat", use_container_width=True):
+        st.session_state.conversation_id = db.create_conversation()
+        st.rerun()
 
-    uploaded_files = st.file_uploader(
-        "Upload PDF files",
-        type=["pdf"],
-        accept_multiple_files=True
+    st.markdown(
+        '<div style="font-size:12px;color:var(--text-mute);margin:18px 4px 6px;">RECENT CHATS</div>',
+        unsafe_allow_html=True,
     )
 
-    if uploaded_files:
+    conversations = db.list_conversations()
+    if not conversations:
+        st.caption("No conversations yet.")
+    for conv in conversations:
+        is_active = conv["id"] == st.session_state.conversation_id
+        label = ("● " if is_active else "") + conv["title"]
+        if st.button(label, key=f"conv_{conv['id']}", use_container_width=True):
+            st.session_state.conversation_id = conv["id"]
+            st.rerun()
 
-        new_file_added = False
-
-        for file in uploaded_files:
-
-            save_path = os.path.join(
-                DOCUMENT_FOLDER,
-                file.name
-            )
-
-            if not os.path.exists(save_path):
-
-                with open(save_path, "wb") as f:
-
-                    f.write(
-                        file.getbuffer()
-                    )
-
-                new_file_added = True
-
-        if new_file_added:
-
-            with st.spinner(
-                "Building knowledge base..."
-            ):
-
-                chunks = load_documents(
-                    DOCUMENT_FOLDER
-                )
-
-                create_vector_store(
-                    chunks
-                )
-
-            st.success(
-                "Knowledge base updated!"
-            )
+    stats = db.document_stats()
+    st.markdown("---")
+    st.caption(
+        f"📄 {stats['indexed'] or 0} document(s) indexed · "
+        f"{stats['total_chunks'] or 0} chunks"
+    )
+    st.page_link("pages/1_Library.py", label="Manage knowledge base", icon="📚")
 
     st.markdown("---")
 
-    st.subheader("📚 Uploaded PDFs")
+    st.subheader("Filters")
 
-    pdf_files = [
-        f
-        for f in os.listdir(
-            DOCUMENT_FOLDER
-        )
-        if f.endswith(".pdf")
-    ]
+    author_filter = st.text_input("Author")
 
-    for pdf in pdf_files:
+    year_filter = st.text_input("Year")
 
-        st.success(pdf)
+    topic_filter = st.text_input("Topic")
 
-# ---------- STATS ---------- #
+# ---------- Main chat area ---------- #
 
-pdf_count = len(pdf_files)
+render_page_header(APP_NAME, "Ask questions grounded in your own uploaded documents.")
 
-col1, col2, col3 = st.columns(3)
+messages = db.list_messages(st.session_state.conversation_id)
 
-with col1:
-
-    st.markdown(
-        f"""
-        <div class="metric-card">
-            <h2>📄</h2>
-            <h3>{pdf_count}</h3>
-            <p>Documents</p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-with col2:
-
-    st.markdown(
-        """
-        <div class="metric-card">
-            <h2>🤖</h2>
-            <h3>Phi-3</h3>
-            <p>Model</p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-with col3:
-
-    st.markdown(
-        """
-        <div class="metric-card">
-            <h2>⚡</h2>
-            <h3>Local AI</h3>
-            <p>Processing</p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-st.markdown("<br>", unsafe_allow_html=True)
-
-# ---------- SEARCH ---------- #
-
-query = st.text_area(
-    "🔍 Ask your question",
-    placeholder="""
-Example:
- Explain Bluetooth.
-""",
-    height=140
-)
-
-# ---------- SEARCH BUTTON ---------- #
-
-if st.button("🚀 Ask ScholarVision"):
-
-    if query:
-
-        with st.spinner(
-            "Thinking..."
-        ):
-
-            docs = search_documents(
-                query
-            )
-
-            answer = generate_answer(
-                query,
-                docs
-            )
-
+if not messages:
+    stats = db.document_stats()
+    if not stats["indexed"]:
         st.markdown(
             """
-            ## 🧠 AI Response
-            """
-        )
-
-        st.markdown(
-            f"""
-            <div class="answer-card">
-            {answer}
+            <div class="qm-empty-state">
+                <div class="qm-empty-title">Your knowledge base is empty</div>
+                <div>Upload a PDF in the Library tab, then come back and ask a question.</div>
             </div>
             """,
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
-
+    else:
         st.markdown(
             """
-            <br>
-
-            ## 📖 Sources
+            <div class="qm-empty-state">
+                <div class="qm-empty-title">Ask your first question</div>
+                <div>Try something like "Summarize chapter 2" or "Explain Bluetooth pairing."</div>
+            </div>
             """,
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
 
-        for i, (doc, score) in enumerate(
-            docs,
-            start=1
-        ):
+for msg in messages:
+    with st.chat_message(msg["role"], avatar="🧑‍🎓" if msg["role"] == "user" else "◆"):
+        st.markdown(msg["content"])
+        if msg["sources_json"]:
+            sources = json.loads(msg["sources_json"])
+            with st.expander(f"📖 {len(sources)} source(s)"):
 
-            with st.expander(
+                for i, src in enumerate(sources, start=1):
+                    st.markdown(
+                        f"**{i}. {src['source_file']}** · page {src['page']}"
+                    )
 
-                f"📄 Source {i}: "
-                f"{doc.metadata['source_file']}"
+                    st.caption(src["snippet"])
 
-            ):
+                    st.markdown(
+                        f"**Confidence:** {src['score']}"
+                    )
 
-                st.write(
+query = st.chat_input("Ask a question about your documents...")
 
-                    f"Page: "
-                    f"{doc.metadata.get('page', 'Unknown')}"
+if query:
+    db.add_message(st.session_state.conversation_id, "user", query)
 
-                )
+    all_conversations = db.list_conversations()
+    current = next(c for c in all_conversations if c["id"] == st.session_state.conversation_id)
+    if current["title"] == "New chat":
+        db.rename_conversation(st.session_state.conversation_id, query[:50])
 
-                st.markdown("---")
+    with st.chat_message("user", avatar="🧑‍🎓"):
+        st.markdown(query)
 
-                st.write(
-                    doc.page_content
-                )
+    with st.chat_message("assistant", avatar="◆"):
+        try:
+            filters = {}
 
-    else:
+            if author_filter:
+                filters["author"] = author_filter
 
-        st.warning(
-            "Please enter a question."
-        )
+            if year_filter:
+                filters["year"] = year_filter
+
+            if topic_filter:
+                filters["topic"] = topic_filter
+
+            docs = search_documents(
+                query,
+                filters=filters,
+                k=st.session_state.get("retrieval_k"),
+            )
+        except RuntimeError as exc:
+            st.error(str(exc))
+            st.stop()
+
+        if not docs:
+            answer = "I could not find the answer in the uploaded documents."
+            st.markdown(answer)
+            sources = []
+        else:
+            try:
+                answer = st.write_stream(generate_answer_stream(query, docs))
+            except RuntimeError as exc:
+                st.error(str(exc))
+                st.stop()
+
+            sources = [
+                {
+                    "source_file": doc.metadata.get("source_file", "unknown"),
+                    "page": doc.metadata.get("page", "unknown"),
+                    "snippet": doc.page_content[:300],
+                    "score": round(float(score), 3),
+                }
+                for doc, score in docs
+            ]
+            with st.expander(f"📖 {len(sources)} source(s)"):
+                for i, src in enumerate(sources, start=1):
+                    st.markdown(f"**{i}. {src['source_file']}** · page {src['page']}")
+                    st.caption(src["snippet"])
+
+                    st.markdown(
+                        f"**Confidence:** {src['score']}"
+                    )
+
+    db.add_message(
+        st.session_state.conversation_id,
+        "assistant",
+        answer,
+        sources_json=json.dumps(sources) if sources else None,
+    )
+    db.touch_conversation(st.session_state.conversation_id)
+    st.rerun()

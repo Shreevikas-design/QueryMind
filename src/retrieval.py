@@ -1,39 +1,76 @@
-from langchain_huggingface import HuggingFaceEmbeddings
+"""
+Vector store access for QueryMind.
+"""
+
+import streamlit as st
 from langchain_chroma import Chroma
+from langchain_huggingface import HuggingFaceEmbeddings
 
-DB_PATH = "data/chroma_db"
-
-embedding_model = HuggingFaceEmbeddings(
-    model_name="sentence-transformers/all-MiniLM-L6-v2"
-)
+from src.config import CHROMA_DB_PATH, DEFAULT_RETRIEVAL_K, EMBEDDING_MODEL
 
 
-def create_vector_store(chunks):
-
-    vector_store = Chroma.from_documents(
-        documents=chunks,
-        embedding=embedding_model,
-        persist_directory=DB_PATH
+@st.cache_resource(show_spinner=False)
+def get_embedding_model() -> HuggingFaceEmbeddings:
+    return HuggingFaceEmbeddings(
+        model_name=EMBEDDING_MODEL
     )
 
-    return vector_store
 
-
-def load_vector_store():
-
+@st.cache_resource(show_spinner=False)
+def get_vector_store() -> Chroma:
     return Chroma(
-        persist_directory=DB_PATH,
-        embedding_function=embedding_model
+        persist_directory=CHROMA_DB_PATH,
+        embedding_function=get_embedding_model(),
     )
 
 
-def search_documents(query, k=5):
+def add_chunks(chunks):
 
-    vector_store = load_vector_store()
+    if not chunks:
+        return
 
-    results = vector_store.similarity_search_with_score(
-        query,
-        k=k
+    get_vector_store().add_documents(
+        chunks
     )
 
-    return results
+
+def search_documents(
+    query: str,
+    filters: dict = None,
+    k: int = None,
+):
+    """
+    Search with optional metadata filters.
+    """
+
+    k = k or DEFAULT_RETRIEVAL_K
+
+    try:
+
+        store = get_vector_store()
+
+        where_filter = None
+
+        if filters:
+
+            where_filter = {}
+
+            for key, value in filters.items():
+
+                if value:
+
+                    where_filter[key] = {
+                        "$eq": value
+                    }
+
+        return store.similarity_search_with_score(
+            query,
+            k=k,
+            filter=where_filter,
+        )
+
+    except Exception as exc:
+
+        raise RuntimeError(
+            "Couldn't search the knowledge base."
+        ) from exc
