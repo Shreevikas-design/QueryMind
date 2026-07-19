@@ -1,0 +1,18 @@
+# Virtual environment
+.venv/
+
+# PyCharm files
+.idea/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Chroma database
+data/chroma_db/
+
+# Environment files
+.env
+
+# OS files
+.DS_Store
