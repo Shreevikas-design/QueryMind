@@ -6,7 +6,11 @@ import streamlit as st
 from langchain_chroma import Chroma
 from langchain_huggingface import HuggingFaceEmbeddings
 
-from src.config import CHROMA_DB_PATH, DEFAULT_RETRIEVAL_K, EMBEDDING_MODEL
+from src.config import (
+    CHROMA_DB_PATH,
+    DEFAULT_RETRIEVAL_K,
+    EMBEDDING_MODEL,
+)
 
 
 @st.cache_resource(show_spinner=False)
@@ -29,9 +33,7 @@ def add_chunks(chunks):
     if not chunks:
         return
 
-    get_vector_store().add_documents(
-        chunks
-    )
+    get_vector_store().add_documents(chunks)
 
 
 def search_documents(
@@ -40,7 +42,8 @@ def search_documents(
     k: int = None,
 ):
     """
-    Search with optional metadata filters.
+    Search the vector database with optional metadata filters
+    and remove duplicate chunks.
     """
 
     k = k or DEFAULT_RETRIEVAL_K
@@ -63,11 +66,34 @@ def search_documents(
                         "$eq": value
                     }
 
-        return store.similarity_search_with_score(
-            query,
-            k=k,
+        # Fetch extra results first
+        results = store.similarity_search_with_score(
+            query=query,
+            k=k * 2,
             filter=where_filter,
         )
+
+        # Remove duplicates
+        seen = set()
+        unique_results = []
+
+        for doc, score in results:
+
+            key = (
+                doc.metadata.get("source_file"),
+                doc.metadata.get("page"),
+                doc.page_content[:100],
+            )
+
+            if key not in seen:
+
+                seen.add(key)
+
+                unique_results.append(
+                    (doc, score)
+                )
+
+        return unique_results[:k]
 
     except Exception as exc:
 

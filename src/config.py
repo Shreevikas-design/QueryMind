@@ -28,8 +28,8 @@ OLLAMA_MODEL = "phi3:mini"
 
 # ---------- Ingestion ---------- #
 
-CHUNK_SIZE = 600
-CHUNK_OVERLAP = 60
+CHUNK_SIZE = 1200
+CHUNK_OVERLAP = 250
 CHUNK_SEPARATORS = ["\n\n", "\n", " ", ""]
 
 # ---------- Retrieval ---------- #

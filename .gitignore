@@ -16,3 +16,9 @@ data/chroma_db/
 
 # OS files
 .DS_Store
+
+
+data/querymind.db
+
+
+data/documents/

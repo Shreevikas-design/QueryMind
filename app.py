@@ -4,7 +4,7 @@ import streamlit as st
 
 from src import db
 from src.config import APP_NAME, ensure_data_dirs
-from src.generation import generate_answer_stream
+from src.generation import generate_answer_stream, generate_answer
 from src.retrieval import search_documents
 from src.theme import inject_theme, render_brand, render_page_header
 
@@ -91,7 +91,7 @@ if not messages:
         )
 
 for msg in messages:
-    with st.chat_message(msg["role"], avatar="🧑‍🎓" if msg["role"] == "user" else "◆"):
+    with st.chat_message(msg["role"], avatar="🧑‍🎓" if msg["role"] == "user" else "🤖"):
         st.markdown(msg["content"])
         if msg["sources_json"]:
             sources = json.loads(msg["sources_json"])
@@ -121,7 +121,7 @@ if query:
     with st.chat_message("user", avatar="🧑‍🎓"):
         st.markdown(query)
 
-    with st.chat_message("assistant", avatar="◆"):
+    with st.chat_message("assistant", avatar="🤖"):
         try:
             filters = {}
 
@@ -137,7 +137,7 @@ if query:
             docs = search_documents(
                 query,
                 filters=filters,
-                k=st.session_state.get("retrieval_k"),
+                k=3,
             )
         except RuntimeError as exc:
             st.error(str(exc))
@@ -149,7 +149,8 @@ if query:
             sources = []
         else:
             try:
-                answer = st.write_stream(generate_answer_stream(query, docs))
+                answer = generate_answer(query, docs)
+                st.markdown(answer)
             except RuntimeError as exc:
                 st.error(str(exc))
                 st.stop()
